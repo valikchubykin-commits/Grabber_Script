@@ -1,0 +1,16 @@
+key.json
+sesman-integration-*.json
+*.env
+.env*
+sheet.config.json
+output/
+logs/
+Выгрузка/
+*.zip
+*.private
+*.tmp
+
+*.log
+node/
+*.sqlite*
+.DS_Store
