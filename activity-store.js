@@ -518,6 +518,12 @@ module.exports = {
   noteActivity,
   bind,
   renderExportHtml,
+  shutdown() {
+    if (!shared) return;
+    if (queue.length) flush();
+    shared.close();
+    shared = null;
+  },
   readShared(opts) {
     if (!shared) return { ok: false, error: "База активности не открыта" };
     return queryActivity(shared, opts);

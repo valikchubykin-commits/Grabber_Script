@@ -22,7 +22,7 @@ set "PROFILE=%~dp0output\room-window"
 if not exist "%PROFILE%" mkdir "%PROFILE%"
 netstat -ano | find ":8741" | find "LISTENING" >nul
 if not errorlevel 1 goto window
-start "table parser" "%NODE%" admin-app.js
+start "table parser" "%NODE%" server-runner.js
 set /a TRIES=0
 :wait
 timeout /t 1 /nobreak >nul

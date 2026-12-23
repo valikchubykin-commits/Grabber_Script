@@ -6,7 +6,7 @@ $dest = Join-Path $root "table-parser.zip"
 $temp = Join-Path $root ("table-parser-" + [guid]::NewGuid().ToString("N") + ".tmp")
 # Distribute only the application and empty templates. Never copy the working directory.
 $files = @(
-  "run-admin.bat", "node/node.exe", "admin-app.js", "theme.css", "sidebar.js",
+  "run-admin.bat", "server-runner.js", "update-ui.js", "node/node.exe", "admin-app.js", "theme.css", "sidebar.js",
   "xpoker-mtt.js", "activity-store.js", "activity-view.js", "activity-period.js", "activity.css", "club-seen.js", "pick-queue.js",
   "parser.js", "report-store.js", "seating.js", "sheet-sync.js",
   "state-files.js", "bros-alerts.js", "logos/xpoker.png", "logos/pokerbros.png",

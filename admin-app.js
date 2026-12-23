@@ -446,9 +446,13 @@ try {
     <h1 id="screen-title">Обзор и алерты</h1>
     <p id="lead">Открываю сохранённый вход…</p>
   </div>
+  <button id="grab-update" class="ghost" type="button" disabled>Обновить скрипт</button>
+  <button id="grab-back" class="ghost" type="button" hidden>Откатить</button>
+  <script src="/update-ui.js" defer></script>
   <span class="sd-pill" id="top-sheets">0 акт.</span>
   <button type="button" id="theme" aria-label="Переключить тему"><span class="thumb" aria-hidden="true"></span></button>
 </header>
+<div id="grab-status" role="status" hidden style="padding:10px 20px;background:var(--sd-card);color:var(--sd-text);overflow-wrap:anywhere"></div>
 <p class="error" id="error"></p>
 <div class="sd-body">
   <div id="parser">
@@ -2577,8 +2581,30 @@ async function lobbyFor(access, app, fresh) {
   return { ...hit.data, scannedAt: hit.at, stale: Boolean(hit.error), error: hit.error || "" };
 }
 
+const managed = process.env.GRABBER_RUNNER === "1" && !!process.send;
+const instanceId = require("node:crypto").randomUUID();
+let updateState = {enabled:false,busy:false};
+if (managed) {
+  process.on("disconnect",()=>process.exit(0));
+  process.on("message",msg=>{ if(msg?.updateState)updateState=msg.updateState; });
+}
+
 async function handle(req, res) {
   const url = new URL(req.url, "http://127.0.0.1");
+  if (url.pathname === "/api/update") {
+    const host=req.headers.host;
+    if (!["127.0.0.1:"+PORT,"localhost:"+PORT].includes(host)) return sendJson(res,403,{ok:false});
+    if(req.method==="GET") return sendJson(res,200,{...updateState,instanceId});
+    if(req.method!=="POST" || req.headers.origin!=="http://"+host || req.headers["x-grabber-action"]!=="local")
+      return sendJson(res,403,{ok:false});
+    const action=url.searchParams.get("action");
+    if(!managed || !updateState.enabled || updateState.busy ||
+       !(action==="update" || (action==="rollback" && updateState.rollback))) return sendJson(res,409,{ok:false});
+    updateState={...updateState,busy:true,message:"Подготовка…"};
+    sendJson(res,202,{ok:true,instanceId});
+    process.send(action);
+    return;
+  }
   if (req.method === "GET" && ["/theme.css", "/activity.css"].includes(url.pathname)) {
     const file = path.join(ROOT, url.pathname.slice(1));
     if (!fs.existsSync(file)) {
@@ -2590,7 +2616,7 @@ async function handle(req, res) {
     res.end(fs.readFileSync(file));
     return;
   }
-  if (req.method === "GET" && ["/club-seen.js", "/pick-queue.js", "/sidebar.js", "/activity-period.js"].includes(url.pathname)) {
+  if (req.method === "GET" && ["/update-ui.js", "/club-seen.js", "/pick-queue.js", "/sidebar.js", "/activity-period.js"].includes(url.pathname)) {
     const file = path.join(ROOT, url.pathname.slice(1));
     res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" });
     res.end(fs.readFileSync(file));
@@ -3094,6 +3120,7 @@ function listen() {
     activity.bind(path.join(OUT_DIR, "activity.sqlite"));
   } catch (err) {
     console.error("[activity] " + (err && err.message ? err.message : String(err)));
+    if(managed) throw err;
   }
   const server = http.createServer((req, res) => {
     handle(req, res).catch((err) => {
@@ -3105,11 +3132,20 @@ function listen() {
     console.log("Приложение уже запущено.");
     process.exit(0);
   });
+  if(managed) process.on("message",msg=>{
+    if(msg!=="grabber-stop")return;
+    server.close(async()=>{
+      await xpokerMTT.stop();
+      activity.shutdown();
+      process.exit(0);
+    });
+  });
   server.listen(PORT, "127.0.0.1", () => {
     const url = `http://127.0.0.1:${PORT}/`;
     console.log(`[admin] ${url}`);
     try { xpokerMTT.init(); } catch (err) { console.error("[Xpoker MTT]",err.message); }
     startLoops();
+    if(managed) setTimeout(()=>process.send("grabber-ready-v1"),500);
     setTimeout(() => { collectReports().catch((err) => console.error("[scan]", err.message)); }, 20000);
     setInterval(() => { collectReports().catch((err) => console.error("[scan]", err.message)); }, 9 * 60 * 1000);
     setTimeout(() => { scanBrosAlerts().catch((err) => console.error("[alerts]", err.message)); }, 25000);
