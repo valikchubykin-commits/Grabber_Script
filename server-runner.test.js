@@ -52,3 +52,22 @@ test("update, same release, rollback and failed boot preserve local data",async 
     assert.equal(read("cash/.env"),"local");
   }
 });
+
+test("public update uses one commit without credentials and rejects missing files",async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),"public-update-"));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const {download}=require("./server-runner");
+  const sha="a".repeat(40);
+  let i=0;
+  assert.equal(await download(root,async (url,options)=>{
+    assert.equal(options.credentials,"omit");
+    if(url.startsWith("https://api.github.com/")) return Response.json({sha});
+    const name=files[i++];
+    assert.equal(url,"https://raw.githubusercontent.com/valikchubykin-commits/Grabber_Script/"+sha+"/"+name);
+    return new Response(fs.readFileSync(path.join(__dirname,name)));
+  }),sha);
+  assert.equal(i,files.length);
+  for(const name of files) assert.deepEqual(fs.readFileSync(path.join(root,name)),fs.readFileSync(path.join(__dirname,name)));
+  await assert.rejects(download(root,async()=>Response.json({sha:"main"})),/Invalid commit/);
+  await assert.rejects(download(root,async url=>url.includes("api.github.com")?Response.json({sha}):new Response(null,{status:404})),/HTTP 404/);
+});

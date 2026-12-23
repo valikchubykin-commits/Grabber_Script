@@ -3,13 +3,13 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const {randomUUID} = require("node:crypto");
-const {fork,execFile} = require("node:child_process");
+const {fork} = require("node:child_process");
 const {promisify} = require("node:util");
 const {once} = require("node:events");
 const {Script} = require("node:vm");
 const {readObject,writeAtomic} = require("./state-files");
 
-const REPO = "https://github.com/valikchubykin-commits/Grabber_Script.git";
+const REPO = "valikchubykin-commits/Grabber_Script";
 const files = [
   "admin-app.js","theme.css","sidebar.js","update-ui.js","xpoker-mtt.js","activity-store.js",
   "activity-view.js","activity-period.js","activity.css","club-seen.js","pick-queue.js",
@@ -36,13 +36,30 @@ function copyCode(from,to) {
 function sameCode(from,to) {
   return files.every(name=>read(from,name).equals(read(to,name)));
 }
-async function download(dir,repo=REPO) {
-  const git=async args=>(await promisify(execFile)("git",args,{
-    windowsHide:true,timeout:180000,cwd:path.dirname(dir),
-    env:{...process.env,GIT_TERMINAL_PROMPT:"0"}
-  })).stdout.trim();
-  await git(["clone","--quiet","--depth=1","--single-branch","--branch","main","--no-tags","--",repo,dir]);
-  return git(["-C",dir,"rev-parse","HEAD"]);
+async function download(dir,request=fetch) {
+  const signal=AbortSignal.timeout(180000);
+  async function get(url,limit) {
+    const response=await request(url,{signal,redirect:"error",credentials:"omit"});
+    if (!response.ok || !response.body) throw Error("HTTP "+response.status);
+    const chunks=[];
+    let size=0;
+    for await (const chunk of response.body) {
+      size+=chunk.length;
+      if(size>limit) throw Error("File too large");
+      chunks.push(chunk);
+    }
+    return Buffer.concat(chunks);
+  }
+  // Pin every file to one immutable commit even if main moves during download.
+  const {sha}=JSON.parse(await get("https://api.github.com/repos/"+REPO+"/commits/main",4194304));
+  if(typeof sha!=="string" || !/^[a-f0-9]{40}$/.test(sha)) throw Error("Invalid commit");
+  for(const name of files) {
+    const data=await get("https://raw.githubusercontent.com/"+REPO+"/"+sha+"/"+name,8388608);
+    if(name.endsWith(".png") && !data.subarray(0,8).equals(Buffer.from("89504e470d0a1a0a","hex")))
+      throw Error("Invalid PNG");
+    writeAtomic(path.join(dir,name),data);
+  }
+  return sha;
 }
 function backupData(root,folder) {
   const out=path.join(root,"output");
@@ -127,13 +144,12 @@ function manager(root, fetchVersion=download, timeout=90000) {
     const staging=folder(randomUUID());
     let stopped=false;
     try {
-      progress(rollback?"Проверяю резервную копию…":"Получаю main с GitHub. При первом запуске войдите в GitHub на сервере.");
+      progress(rollback?"Проверяю резервную копию…":"Получаю main с GitHub. Загружаю файлы программы…");
       const candidate=rollback?folder(state.previous.id):staging;
       let version;
       try { version=rollback?state.previous.version:await fetchVersion(staging); }
       catch(e){
-        throw Error(e.code==="ENOENT"?"Установите Git for Windows и перезапустите приложение.":
-          "Не удалось скачать main. Проверьте сеть и доступ Git к приватному Grabber_Script. Текущая версия сохранена.");
+        throw Error("Не удалось скачать main. Проверьте соединение с GitHub и доступность репозитория. Текущая версия сохранена.");
       }
       try { validate(candidate); }
       catch { throw Error("Сборка неполная или несовместима. Код не изменён."); }
